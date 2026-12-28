@@ -1,9 +1,10 @@
+import os
 import tempfile
+import yt_dlp
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from rahad_all_downloader import alldl, download
 
 app = FastAPI()
 
@@ -27,19 +28,31 @@ def get_tiktok_video(req: VideoRequest):
     if not url or ("tiktok.com" not in url and "vm.tiktok" not in url):
         raise HTTPException(status_code=400, detail="Нужна ссылка на TikTok")
 
+    tmp = tempfile.NamedTemporaryFile(suffix=".mp4", delete=False)
+    tmp_path = tmp.name
+    tmp.close()
+
+    ydl_opts = {
+        "outtmpl": tmp_path,
+        "format": "best[ext=mp4]/best",
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "http_headers": {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
+            "Referer": "https://www.tiktok.com/",
+        },
+    }
+
     try:
-        result = alldl(url)
-        if not result or not result.get("success"):
-            raise HTTPException(status_code=502, detail="Не удалось извлечь видео")
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            ydl.download([url])
 
-        video_url = result["videoUrl"]
-
-        tmp = tempfile.NamedTemporaryFile(suffix=".mp4", delete=False)
-        tmp.close()
-        download(video_url, tmp.name)
+        if not os.path.exists(tmp_path) or os.path.getsize(tmp_path) == 0:
+            raise HTTPException(status_code=502, detail="Видео не скачалось")
 
         return FileResponse(
-            tmp.name,
+            tmp_path,
             media_type="video/mp4",
             filename="tiktok_no_watermark.mp4",
         )
