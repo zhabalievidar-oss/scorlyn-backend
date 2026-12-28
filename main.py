@@ -1,10 +1,11 @@
 import os
 import tempfile
-import yt_dlp
+import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from fastsaver import FastSaver, FastSaverError
 
 app = FastAPI()
 
@@ -14,6 +15,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+FASTSAVER_API_KEY = os.environ.get("FASTSAVER_API_KEY", "fs_sk_3f3x0i6x8f1n5y4c2c2c6f7a3b2i")
 
 class VideoRequest(BaseModel):
     url: str
@@ -28,25 +31,23 @@ def get_tiktok_video(req: VideoRequest):
     if not url or ("tiktok.com" not in url and "vm.tiktok" not in url):
         raise HTTPException(status_code=400, detail="Нужна ссылка на TikTok")
 
-    tmp = tempfile.NamedTemporaryFile(suffix=".mp4", delete=False)
-    tmp_path = tmp.name
-    tmp.close()
-
-    ydl_opts = {
-        "outtmpl": tmp_path,
-        "format": "best[ext=mp4]/best",
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
-        "http_headers": {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
-            "Referer": "https://www.tiktok.com/",
-        },
-    }
-
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            ydl.download([url])
+        client = FastSaver(api_key=FASTSAVER_API_KEY)
+        result = client.fetch(url)
+        video_url = result.download_url
+
+        if not video_url:
+            raise HTTPException(status_code=502, detail="Не удалось получить ссылку на видео")
+
+        tmp = tempfile.NamedTemporaryFile(suffix=".mp4", delete=False)
+        tmp_path = tmp.name
+        tmp.close()
+
+        with httpx.stream("GET", video_url, timeout=120, follow_redirects=True) as r:
+            r.raise_for_status()
+            with open(tmp_path, "wb") as f:
+                for chunk in r.iter_bytes():
+                    f.write(chunk)
 
         if not os.path.exists(tmp_path) or os.path.getsize(tmp_path) == 0:
             raise HTTPException(status_code=502, detail="Видео не скачалось")
@@ -56,6 +57,9 @@ def get_tiktok_video(req: VideoRequest):
             media_type="video/mp4",
             filename="tiktok_no_watermark.mp4",
         )
+
+    except FastSaverError as e:
+        raise HTTPException(status_code=502, detail=f"FastSaver: {e}")
     except HTTPException:
         raise
     except Exception as e:
