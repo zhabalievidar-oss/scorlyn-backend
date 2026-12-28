@@ -1,3 +1,0 @@
-fastapi
-uvicorn
-rahad-all-downloader
